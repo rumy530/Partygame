@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>MEMO-PARTY: ULTIMATE</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+    <style>
+        :root { --bg: #2c3e50; --accent: #f1c40f; --red: #e74c3c; --green: #2ecc71; --blue: #3498db; }
+        body { margin: 0; font-family: 'Arial Black', sans-serif; background: var(--bg); color: white; text-align: center; overflow: hidden; }
+        .screen { height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; transition: 0.5s; }
+        
+        /* QR 및 대기실 */
+        #qr-box { background: white; padding: 15px; border-radius: 15px; margin: 20px; display: inline-block; border: 5px solid var(--accent); }
+        .btn { padding: 15px 40px; font-size: 24px; border-radius: 50px; border: none; background: var(--green); color: white; cursor: pointer; font-weight: bold; margin-top: 20px; box-shadow: 0 5px 0 #27ae60; }
+        .btn:active { transform: translateY(3px); box-shadow: none; }
+        .player-card { background: rgba(255,255,255,0.1); padding: 10px 20px; border-radius: 30px; margin: 5px; border: 2px solid var(--accent); display: inline-block; }
+
+        /* 게임 요소 */
+        .ball-area { width: 200px; height: 200px; border: 5px dashed white; border-radius: 50%; position: relative; margin: 20px; background: rgba(255,255,255,0.1); }
+        #ball { width: 40px; height: 40px; background: var(--red); border-radius: 50%; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); transition: 0.1s; }
+        .gauge { width: 80%; height: 40px; background: #000; border-radius: 20px; overflow: hidden; border: 3px solid white; margin: 20px auto; }
+        #fill { width: 0%; height: 100%; background: var(--accent); transition: 0.1s; }
+        
+        input { padding: 15px; font-size: 20px; border-radius: 10px; border: none; width: 80%; text-align: center; margin-bottom: 20px; }
+    </style>
+</head>
+<body>
+
+    <div id="pc-view">
+        <div id="pc-lobby" class="screen">
+            <h1 style="color:var(--accent); font-size: 40px; margin:0;">MEMO-PARTY</h1>
+            <div id="qr-box"><div id="qrcode"></div></div>
+            <p id="url-text" style="font-size:12px; color:#bdc3c7;"></p>
+            <div id="player-list"></div>
+            <button class="btn" id="start-btn" style="display:none;" onclick="startRandomGame()">게임 시작!</button>
+        </div>
+
+        <div id="pc-game" class="screen" style="display:none;">
+            <h1 id="game-title" style="font-size: 50px;">준비...</h1>
+            <div id="score-board"></div>
+            <button class="btn" style="background:var(--blue); margin-top:50px;" onclick="location.reload()">처음으로</button>
+        </div>
+    </div>
+
+    <div id="mobile-view" class="screen" style="display:none;">
+        <div id="m-join">
+            <h2>NICKNAME</h2>
+            <input type="text" id="nickname" maxlength="8" placeholder="이름 입력">
+            <button class="btn" onclick="requestSensor()">게임 입장</button>
+        </div>
+        <div id="m-play" style="display:none; width: 100%;">
+            <h2 id="m-status">화면을 보세요!</h2>
+            <div id="sensor-ui"></div>
+        </div>
+    </div>
+
+    <script>
+        const peer = new Peer();
+        let myConn, conns = {}, players = {}, gameActive = false;
+        const joinId = new URLSearchParams(window.location.search).get('join');
+
+        // --- PC 모드 ---
+        if (!joinId) {
+            peer.on('open', id => {
+                const url = window.location.origin + window.location.pathname + "?join=" + id;
+                document.getElementById('url-text').innerText = url;
+                
+                // QR 코드 생성 (인식 가능한 진짜 데이터 입력)
+                try {
+                    new QRCode(document.getElementById("qrcode"), {
+                        text: url,
+                        width: 180,
+                        height: 180,
+                        correctLevel: QRCode.CorrectLevel.H
+                    });
+                } catch(e) {
+                    document.getElementById('qrcode').innerHTML = "<a href='"+url+"' target='_blank' style='color:black;'>클릭해서 참가창 띄우기 (테스트용)</a>";
+                }
+            });
+
+            peer.on('connection', conn => {
+                conn.on('data', data => {
+                    if (data.type === 'join') {
+                        players[conn.peer] = { name: data.name, score: 0 };
+                        conns[conn.peer] = conn;
+                        updateLobby();
+                    } else if (gameActive && data.type === 'sensor') {
+                        players[conn.peer].score = data.val;
+                        updateScoreBoard();
+                    }
+                });
+            });
+
+            function updateLobby() {
+                document.getElementById('player-list').innerHTML = Object.values(players).map(p => `<span class="player-card">${p.name}</span>`).join('');
+                if(Object.keys(players).length > 0) document.getElementById('start-btn').style.display = 'block';
+            }
+
+            function updateScoreBoard() {
+                document.getElementById('score-board').innerHTML = Object.values(players).map(p => `<h2>${p.name}: ${p.score}</h2>`).join('');
+            }
+
+            function startRandomGame() {
+                const mode = Math.random() > 0.5 ? 'level' : 'shake';
+                document.getElementById('pc-lobby').style.display = 'none';
+                document.getElementById('pc-game').style.display = 'flex';
+                document.getElementById('game-title').innerText = (mode === 'level') ? "⚖️ 수평을 잡아라!" : "🔥 마구 흔들어라!";
+                
+                gameActive = true;
+                Object.values(conns).forEach(c => c.send({ type: 'start', mode: mode }));
+            }
+        } 
+        // --- 모바일 모드 ---
+        else {
+            document.getElementById('pc-view').style.display = 'none';
+            document.getElementById('mobile-view').style.display = 'flex';
+        }
+
+        function requestSensor() {
+            if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+                DeviceOrientationEvent.requestPermission().then(s => { if(s==='granted') connect(); });
+            } else { connect(); }
+        }
+
+        function connect() {
+            myConn = peer.connect(joinId);
+            myConn.on('open', () => {
+                myConn.send({ type: 'join', name: document.getElementById('nickname').value || "GUEST" });
+                document.getElementById('m-join').style.display = 'none';
+                document.getElementById('m-play').style.display = 'block';
+            });
+
+            myConn.on('data', data => {
+                if(data.type === 'start') {
+                    const ui = document.getElementById('sensor-ui');
+                    if(data.mode === 'level') {
+                        ui.innerHTML = `<div class="ball-area"><div id="ball"></div></div><p>공을 가운데로!</p>`;
+                        window.ondeviceorientation = (e) => {
+                            let x = Math.min(Math.max(e.beta, -30), 30);
+                            let y = Math.min(Math.max(e.gamma, -30), 30);
+                            document.getElementById('ball').style.top = (50 + x) + "%";
+                            document.getElementById('ball').style.left = (50 + y) + "%";
+                            let status = (Math.abs(x) < 5 && Math.abs(y) < 5) ? "SUCCESS" : "FAIL";
+                            myConn.send({ type: 'sensor', val: status });
+                        };
+                    } else {
+                        ui.innerHTML = `<div class="gauge"><div id="fill"></div></div><p>SHAKE IT!!</p>`;
+                        let count = 0;
+                        window.ondevicemotion = (e) => {
+                            let acc = e.accelerationIncludingGravity;
+                            if(Math.abs(acc.x) + Math.abs(acc.y) > 20) {
+                                count++;
+                                document.getElementById('fill').style.width = (count % 100) + "%";
+                                myConn.send({ type: 'sensor', val: count });
+                            }
+                        };
+                    }
+                }
+            });
+        }
+    </script>
+</body>
+</html>
